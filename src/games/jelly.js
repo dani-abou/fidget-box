@@ -9,9 +9,17 @@ import { makeState, reachable, occupancy, gateFor, passGate, locked, won, absCel
 
 const INK = '#1A1238';
 const HUE = { red: '#FF5A6E', blue: '#4DA6FF', yellow: '#FFD23F', green: '#4FD67A', purple: '#A77BFF', orange: '#FF9A3C' };
+const ICONS = { // our booster icons, drawn (emoji look different on every phone)
+  freeze: '<svg viewBox="0 0 40 40"><g stroke="#0D0920" stroke-width="7" stroke-linecap="round"><path d="M20 4v32M6 12l28 16M6 28l28-16"/></g><g stroke="#BFEFFF" stroke-width="3.6" stroke-linecap="round"><path d="M20 4v32M6 12l28 16M6 28l28-16"/><path d="M15 7l5 4 5-4M15 33l5-4 5 4"/></g><circle cx="20" cy="20" r="5" fill="#fff" stroke="#0D0920" stroke-width="2.5"/></svg>',
+  hammer: '<svg viewBox="0 0 40 40"><rect x="17" y="14" width="6" height="23" rx="3" fill="#C98A50" stroke="#0D0920" stroke-width="2.5" transform="rotate(35 20 24)"/><rect x="6" y="6" width="24" height="11" rx="3.5" fill="#B9C2D9" stroke="#0D0920" stroke-width="2.5" transform="rotate(35 18 11)"/><rect x="9" y="8" width="17" height="3" rx="1.5" fill="#fff" opacity=".7" transform="rotate(35 18 11)"/></svg>',
+  rocket: '<svg viewBox="0 0 40 40"><path d="M14 30c-3 1-6 5-6 7 2 0 6-3 7-6z" fill="#FFB020" stroke="#0D0920" stroke-width="2.2"/><path d="M12 27 23 9c3-4 8-5 11-5 0 3-1 8-5 11L11 26z" fill="#F4F1FF" stroke="#0D0920" stroke-width="2.5" stroke-linejoin="round"/><path d="M27 4.5c2.5-.5 5.5-.5 7-.5 0 1.5 0 4.5-.5 7z" fill="#FF5A6E" stroke="#0D0920" stroke-width="2.2"/><circle cx="24" cy="15" r="3.4" fill="#4DA6FF" stroke="#0D0920" stroke-width="2.2"/><path d="M12 19l-6 1 4 5M20 27l-1 6 5-4" fill="#A77BFF" stroke="#0D0920" stroke-width="2.2" stroke-linejoin="round"/></svg>',
+};
 const BOOST = { freeze: { icon: '❄️', label: 'Freeze', cost: 40, tip: 'Stops the clock for 15 seconds.' },
   hammer: { icon: '🔨', label: 'Hammer', cost: 60, tip: 'Tap ice, a chain, a fuse, a crate or an icy gate to smash it.' },
   rocket: { icon: '🚀', label: 'Rocket', cost: 90, tip: 'Tap a jelly to blast it off the board.' } };
+// mix a #rrggbb colour toward white (k > 0) or black (k < 0)
+const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16), t = k > 0 ? 255 : 0, a = Math.abs(k);
+  const ch = s => Math.round(((n >> s) & 255) * (1 - a) + t * a); return `rgb(${ch(16)},${ch(8)},${ch(0)})`; };
 const starsFor = (left, total) => (left / total >= .5 ? 3 : left / total >= .25 ? 2 : 1);
 
 export default {
@@ -28,19 +36,23 @@ export default {
     <g fill="#fff" opacity=".55"><rect x="22" y="22" width="10" height="5" rx="2.5"/><rect x="56" y="22" width="10" height="5" rx="2.5"/><rect x="22" y="56" width="14" height="5" rx="2.5"/></g></svg>`,
   css: `
 .jg-fx{position:absolute;left:0;top:0;pointer-events:none;z-index:1}
-.jg-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:6px 10px 14px}
+.jg-wrap{background:radial-gradient(120% 70% at 50% 38%,#2D2672 0%,#221D5B 60%);position:relative;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:6px 10px 14px}
 .jg-board{touch-action:none;display:block}
 .jg-tip{max-width:460px;min-height:1.3em;text-align:center;color:var(--muted);font-size:14px;line-height:1.3;margin:0}
-.jg-boosts{display:flex;gap:12px}
-.jg-boost{position:relative;width:62px;height:58px;border-radius:18px;font-size:28px;display:grid;place-items:center;background:var(--surface2);border:3px solid var(--outline);box-shadow:var(--shadow),var(--bevel);color:var(--ink)}
-.jg-boost:active{transform:translateY(3px)} .jg-boost.on{background:var(--butter);animation:pulse .5s ease-in-out infinite alternate}
-.jg-boost b{position:absolute;right:-8px;bottom:-8px;font-size:11px;background:var(--surface);border:2px solid var(--outline);border-radius:999px;padding:1px 6px;font-weight:600}
+.jg-boosts{display:flex;gap:18px;padding-bottom:6px}
+.jg-boost{position:relative;width:66px;height:62px;border-radius:20px;display:grid;place-items:center;border:3px solid #0D0920;color:var(--ink);
+  background:linear-gradient(150deg,#8E80FF 0%,#6A5AE8 42%,#4E3FC4 100%);
+  box-shadow:inset 3px 4px 0 rgba(255,255,255,.35),inset -3px -5px 0 rgba(20,10,80,.35),0 6px 0 #2E2484,0 10px 14px rgba(5,2,25,.55)}
+.jg-boost svg{width:38px;height:38px;filter:drop-shadow(0 2px 0 rgba(13,9,32,.35))}
+.jg-boost:active{transform:translateY(4px);box-shadow:inset 3px 4px 0 rgba(255,255,255,.35),inset -3px -5px 0 rgba(20,10,80,.35),0 2px 0 #2E2484,0 4px 8px rgba(5,2,25,.5)}
+.jg-boost.on{background:linear-gradient(150deg,#FFE58A,#FFD25A 45%,#E8A92A);animation:pulse .5s ease-in-out infinite alternate}
+.jg-boost b{position:absolute;right:-10px;bottom:-9px;font-size:11px;line-height:1;background:linear-gradient(#FFE58A,#FFC93C);color:#2B1D3A;border:2.5px solid #0D0920;border-radius:999px;padding:3px 6px;font-weight:700;box-shadow:0 2px 0 #0D0920}
 .pill.time.low{background:var(--peach);color:var(--on-accent)}
 `,
 
   init(el) {
     el.innerHTML = `<div class="gbar"><span class="stat"></span><button class="ibtn undo" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button><button class="ibtn restart" aria-label="Restart level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 3v5h-5"/></svg></button><button class="ibtn lvls" aria-label="Levels"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg></button></div>
-      <div class="jg-wrap"><canvas class="jg-board"></canvas><canvas class="jg-fx"></canvas><p class="jg-tip"></p><div class="jg-boosts">${Object.entries(BOOST).map(([k, b]) => `<button class="jg-boost" data-b="${k}" aria-label="${b.label}">${b.icon}<b>${b.cost}</b></button>`).join('')}</div></div>`;
+      <div class="jg-wrap"><canvas class="jg-board"></canvas><canvas class="jg-fx"></canvas><p class="jg-tip"></p><div class="jg-boosts">${Object.entries(BOOST).map(([k, b]) => `<button class="jg-boost" data-b="${k}" aria-label="${b.label}">${ICONS[k]}<b>🪙${b.cost}</b></button>`).join('')}</div></div>`;
     const stat = el.querySelector('.stat'), wrap = el.querySelector('.jg-wrap'), cv = el.querySelector('canvas'), main = cv.getContext('2d');
     const fxCv = el.querySelector('.jg-fx'), fxg = fxCv.getContext('2d'); let fbx = 0, fby = 0; // particles fly over the whole play area, past the board's edge
     let g = main; // drawing goes here; swapped to an offscreen canvas while caching a picture
@@ -322,14 +334,42 @@ export default {
     }
 
     // ---------- drawing ----------
-    function roundCells(cells, inset, rad, x0, y0) { // one rounded shape over a set of cells, joined where they touch
-      const has = new Set(cells.map(([r, c]) => r + ',' + c));
-      g.beginPath();
+    // One rounded outline around a set of cells: trace the outer edges into loops, push each edge in
+    // by `inset`, round every corner. Drawn as a single shape, so a piece has no seams between squares.
+    const outlineCache = new Map();
+    function outline(cells) {
+      const key = cells.map(c => c.join(',')).join(';'); let loops = outlineCache.get(key); if (loops) return loops;
+      const has = new Set(cells.map(([r, c]) => r + ',' + c)), out = new Map(), edges = [];
+      const edge = (x1, y1, x2, y2) => { const e = { x1, y1, x2, y2 }; edges.push(e); const k = x1 + ',' + y1; (out.get(k) || out.set(k, []).get(k)).push(e); };
       for (const [r, c] of cells) {
-        const x = x0 + c * cs, y = y0 + r * cs;
-        const l = has.has(r + ',' + (c - 1)) ? 0 : inset, rt = has.has(r + ',' + (c + 1)) ? 0 : inset;
-        const t = has.has((r - 1) + ',' + c) ? 0 : inset, bt = has.has((r + 1) + ',' + c) ? 0 : inset;
-        g.roundRect(x + l, y + t, cs - l - rt, cs - t - bt, [(!l || !t) ? 0 : rad, (!rt || !t) ? 0 : rad, (!rt || !bt) ? 0 : rad, (!l || !bt) ? 0 : rad]);
+        if (!has.has((r - 1) + ',' + c)) edge(c, r, c + 1, r);
+        if (!has.has(r + ',' + (c + 1))) edge(c + 1, r, c + 1, r + 1);
+        if (!has.has((r + 1) + ',' + c)) edge(c + 1, r + 1, c, r + 1);
+        if (!has.has(r + ',' + (c - 1))) edge(c, r + 1, c, r);
+      }
+      loops = []; const used = new Set();
+      for (const e0 of edges) {
+        if (used.has(e0)) continue;
+        const pts = []; let e = e0;
+        while (e && !used.has(e)) { used.add(e); pts.push([e.x1, e.y1, e.x2 - e.x1, e.y2 - e.y1]); e = (out.get(e.x2 + ',' + e.y2) || []).find(n => !used.has(n)); }
+        const vs = pts.filter((p, i) => { const q = pts[(i - 1 + pts.length) % pts.length]; return q[2] !== p[2] || q[3] !== p[3]; }); // corners only
+        loops.push(vs);
+      }
+      outlineCache.set(key, loops); return loops;
+    }
+    function roundCells(cells, inset, rad, x0, y0) {
+      g.beginPath();
+      for (const vs of outline(cells)) {
+        const n = vs.length, P = vs.map((v, i) => { const pv = vs[(i - 1 + n) % n]; // corner pushed inward along both edges' normals
+          return [x0 + v[0] * cs + (-pv[3] - v[3]) * inset, y0 + v[1] * cs + (pv[2] + v[2]) * inset]; });
+        const mid = (i, j) => [(P[i][0] + P[j][0]) / 2, (P[i][1] + P[j][1]) / 2], m0 = mid(0, 1);
+        g.moveTo(m0[0], m0[1]);
+        for (let k = 1; k <= n; k++) {
+          const i = k % n, j = (k + 1) % n, h = (k - 1 + n) % n, m = mid(i, j);
+          const lim = Math.min(rad, Math.hypot(P[i][0] - P[h][0], P[i][1] - P[h][1]) / 2, Math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1]) / 2);
+          g.arcTo(P[i][0], P[i][1], m[0], m[1], Math.max(0, lim));
+        }
+        g.closePath();
       }
     }
     function jelly(b, v, t) {
@@ -338,14 +378,32 @@ export default {
       g.save(); const cx = x0 + (cc + .5) * cs, cy = y0 + (cr + .5) * cs;
       g.translate(cx, cy); g.scale(pop, pop); g.translate(-cx, -cy);
       if (v.exit) g.globalAlpha = Math.max(0, 1 - v.out);
-      const base = HUE[b.color], wob = 0;
-      g.fillStyle = 'rgba(0,0,0,.28)'; roundCells(rel, cs * .07, cs * .26, x0, y0 + cs * .07); g.fill();
-      roundCells(rel, cs * .06 - wob, cs * .26, x0, y0); g.fillStyle = base; g.fill(); g.lineWidth = Math.max(2, cs * .06); g.strokeStyle = INK; g.stroke();
-      // layers underneath, each a ring further in (as many as it has)
-      (b.layers || []).forEach((col, k) => { const inset = cs * (.2 + k * .1); roundCells(rel, inset, cs * Math.max(.08, .18 - k * .03), x0, y0); g.fillStyle = HUE[col]; g.fill(); g.lineWidth = Math.max(1.5, cs * .04); g.stroke(); });
-      // gloss and a face on the first cell
-      g.fillStyle = 'rgba(255,255,255,.42)';
-      for (const [r, c] of rel) { g.beginPath(); g.roundRect(x0 + c * cs + cs * .16, y0 + r * cs + cs * .14, cs * .3, cs * .12, cs * .06); g.fill(); }
+      const base = HUE[b.color];
+      const rs = rel.map(c => c[0]), cs2 = rel.map(c => c[1]), bx0 = x0 + Math.min(...cs2) * cs, by0 = y0 + Math.min(...rs) * cs, bx1 = x0 + (Math.max(...cs2) + 1) * cs, by1 = y0 + (Math.max(...rs) + 1) * cs;
+      // contact shadow and the extruded side (light comes from the upper left)
+      g.save(); g.shadowColor = 'rgba(6,3,28,.6)'; g.shadowBlur = cs * .16; g.shadowOffsetY = cs * .12;
+      roundCells(rel, cs * .06, cs * .26, x0, y0 + cs * .1); g.fillStyle = shade(base, -.45); g.fill(); g.restore();
+      roundCells(rel, cs * .06, cs * .26, x0, y0 + cs * .1); g.lineWidth = Math.max(1.5, cs * .045); g.strokeStyle = INK; g.stroke();
+      // the top face: bright at the top-left, deeper toward the bottom-right
+      const face = (inset, rad, col) => {
+        roundCells(rel, inset, rad, x0, y0);
+        const gr = g.createLinearGradient(bx0, by0, bx1, by1); gr.addColorStop(0, shade(col, .32)); gr.addColorStop(.45, col); gr.addColorStop(1, shade(col, -.2));
+        g.fillStyle = gr; g.fill(); g.lineWidth = Math.max(1.5, cs * .045); g.strokeStyle = INK; g.stroke();
+        // inner bevel: a light band inside the top-left edges, a shade inside the bottom-right ones
+        g.save(); roundCells(rel, inset, rad, x0, y0); g.clip();
+        g.translate(cs * .07, cs * .07); roundCells(rel, inset, rad, x0, y0); g.lineWidth = cs * .12; g.strokeStyle = 'rgba(255,255,255,.38)'; g.stroke();
+        g.translate(-cs * .13, -cs * .13); roundCells(rel, inset, rad, x0, y0); g.strokeStyle = 'rgba(10,5,40,.22)'; g.stroke();
+        g.restore();
+      };
+      face(cs * .06, cs * .26, base);
+      // layers underneath, each a beveled ring further in (as many as it has)
+      (b.layers || []).forEach((col, k) => face(cs * (.2 + k * .1), cs * Math.max(.08, .18 - k * .03), HUE[col]));
+      // a soft specular spot on every square, toward the light
+      for (const [r, c] of rel) {
+        const hx = x0 + c * cs + cs * .3, hy = y0 + r * cs + cs * .25, sg = g.createRadialGradient(hx, hy, 0, hx, hy, cs * .24);
+        sg.addColorStop(0, 'rgba(255,255,255,.75)'); sg.addColorStop(.5, 'rgba(255,255,255,.22)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = sg; g.beginPath(); g.ellipse(hx, hy, cs * .22, cs * .14, -.5, 0, 7); g.fill();
+      }
       const [fr, fc] = rel[rel.length >> 1], fx0 = x0 + (fc + .5) * cs, fy0 = y0 + (fr + .55) * cs;
       if (!b.axis) {
       g.fillStyle = INK; for (const dx of [-.12, .12]) { g.beginPath(); g.arc(fx0 + dx * cs, fy0, cs * .05, 0, 7); g.fill(); }
@@ -388,7 +446,8 @@ export default {
       const rot = { up: 0, right: Math.PI / 2, down: Math.PI, left: -Math.PI / 2 }[side];
       g.save(); g.translate(x, y); g.rotate(rot);
       g.beginPath(); g.moveTo(0, -sz * .55); g.lineTo(sz * .6, sz * .4); g.lineTo(-sz * .6, sz * .4); g.closePath();
-      g.lineJoin = 'round'; g.fillStyle = 'rgba(255,255,255,.95)'; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(26,18,56,.35)'; g.stroke();
+      g.lineJoin = 'round'; g.save(); g.shadowColor = 'rgba(10,5,40,.55)'; g.shadowOffsetY = sz * .12; g.shadowBlur = sz * .15; g.fillStyle = '#FFFFFF'; g.fill(); g.restore();
+      g.lineWidth = 1.5; g.strokeStyle = 'rgba(26,18,56,.45)'; g.stroke();
       g.restore();
     }
     // a fuse jelly's countdown: a round badge on its middle square, red and pulsing in the last 5s
@@ -427,38 +486,60 @@ export default {
       g.font = `700 ${cs * .42}px Fredoka, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.lineWidth = Math.max(3, cs * .09); g.strokeStyle = '#fff'; g.strokeText(v, x, y); g.fillStyle = color; g.fillText(v, x, y);
     }
-    function drawBoard() { // frame, floor, walls, gates, crates: drawn into the cached board layer
+    function drawBoard() { // board housing, play well, gates, crates: drawn into the cached board layer
       const W = L.w, H = L.h;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // frame
-      g.fillStyle = '#2A1F5C'; g.strokeStyle = INK; g.lineWidth = 3;
-      g.beginPath(); g.roundRect(ox - cs * .55, oy - cs * .55, W * cs + cs * 1.1, H * cs + cs * 1.1, cs * .45); g.fill(); g.stroke();
-      // floor
-      for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
-        if (L.floor[r][c] !== '.') continue;
-        g.fillStyle = (r + c) % 2 ? '#3F3285' : '#45378F'; g.fillRect(ox + c * cs, oy + r * cs, cs, cs);
-      }
-      // walls inside the frame (notches, pillars): raised blocks
-      for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (L.floor[r][c] !== '.') {
-        g.fillStyle = '#2A1F5C'; g.fillRect(ox + c * cs - .5, oy + r * cs - .5, cs + 1, cs + 1);
-        g.fillStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.roundRect(ox + c * cs + cs * .12, oy + r * cs + cs * .12, cs * .76, cs * .76, cs * .15); g.fill();
-      }
+      const fx0 = ox - cs * .55, fy0 = oy - cs * .55, fw = W * cs + cs * 1.1, fh = H * cs + cs * 1.1, fr = cs * .45;
+      const slab = (dx, dy) => { g.beginPath(); g.roundRect(fx0 + dx, fy0 + dy, fw, fh, fr); };
+      // drop shadow onto the background, then the extruded base
+      g.save(); g.shadowColor = 'rgba(4,2,22,.75)'; g.shadowBlur = cs * .6; g.shadowOffsetY = cs * .35; slab(0, cs * .16); g.fillStyle = '#26206E'; g.fill(); g.restore();
+      slab(0, cs * .16); g.fillStyle = '#26206E'; g.fill(); g.lineWidth = 3; g.strokeStyle = INK; g.stroke();
+      // the face, lit from the upper left, with beveled edges
+      slab(0, 0); const fg = g.createLinearGradient(fx0, fy0, fx0 + fw, fy0 + fh); fg.addColorStop(0, '#5D55D0'); fg.addColorStop(.5, '#4B43B8'); fg.addColorStop(1, '#3B339C');
+      g.fillStyle = fg; g.fill(); g.lineWidth = 3; g.strokeStyle = INK; g.stroke();
+      g.save(); slab(0, 0); g.clip();
+      g.translate(cs * .08, cs * .08); slab(0, 0); g.lineWidth = cs * .14; g.strokeStyle = 'rgba(255,255,255,.28)'; g.stroke();
+      g.translate(-cs * .16, -cs * .16); slab(0, 0); g.strokeStyle = 'rgba(8,4,40,.3)'; g.stroke(); g.restore();
+      // the play well: floor cells sunk into the face, shadowed along its top-left walls
+      const fl = []; for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (L.floor[r][c] === '.') fl.push([r, c]);
+      roundCells(fl, 0, cs * .22, ox, oy); g.fillStyle = '#2A2478'; g.fill();
+      for (const [r, c] of fl) if ((r + c) % 2) { g.fillStyle = 'rgba(255,255,255,.035)'; g.fillRect(ox + c * cs, oy + r * cs, cs, cs); }
+      g.save(); roundCells(fl, 0, cs * .22, ox, oy); g.clip();
+      g.translate(cs * .12, cs * .14); roundCells(fl, 0, cs * .22, ox, oy); g.lineWidth = cs * .26; g.strokeStyle = 'rgba(6,3,30,.55)'; g.stroke();
+      g.translate(-cs * .2, -cs * .2); roundCells(fl, 0, cs * .22, ox, oy); g.lineWidth = cs * .1; g.strokeStyle = 'rgba(255,255,255,.1)'; g.stroke(); g.restore();
+      roundCells(fl, 0, cs * .22, ox, oy); g.lineWidth = 2; g.strokeStyle = 'rgba(8,4,40,.7)'; g.stroke();
       // gates: coloured gaps in the frame with an arrow; icy ones show how many must leave first
       for (const gt of L.gates) {
         const vert = gt.side === 'up' || gt.side === 'down', th = cs * .5;
         const x = vert ? ox + gt.from * cs + 3 : gt.side === 'left' ? ox - th - 2 : ox + W * cs + 2;
         const y = vert ? (gt.side === 'up' ? oy - th - 2 : oy + H * cs + 2) : oy + gt.from * cs + 3;
         const w = vert ? gt.len * cs - 6 : th, h = vert ? th : gt.len * cs - 6, iced = gt.ice && S.out < gt.ice;
-        g.beginPath(); g.roundRect(x, y, w, h, cs * .14); g.fillStyle = iced ? '#D2F0FF' : HUE[gt.color]; g.fill(); g.lineWidth = 2.5; g.strokeStyle = INK; g.stroke();
-        if (iced) { g.fillStyle = HUE[gt.color]; g.beginPath(); g.roundRect(x + (vert ? 0 : w * .3), y + (vert ? h * .3 : 0), vert ? w : w * .4, vert ? h * .4 : h, 3); g.globalAlpha = .5; g.fill(); g.globalAlpha = 1; num(x + w / 2, y + h / 2, gt.ice - S.out, '#2E7CC0'); }
+        // the recessed channel it sits in, then a glossy beveled tab
+        g.beginPath(); g.roundRect(x - 3, y - 3, w + 6, h + 6, cs * .17); g.fillStyle = '#1C1760'; g.fill();
+        const tab = () => { g.beginPath(); g.roundRect(x, y, w, h, cs * .14); };
+        const col = iced ? '#9AD8F5' : HUE[gt.color], tg = g.createLinearGradient(x, y, x + w, y + h);
+        tg.addColorStop(0, iced ? '#EAF8FF' : shade(col, .35)); tg.addColorStop(.5, col); tg.addColorStop(1, iced ? '#4FA9DD' : shade(col, -.25));
+        tab(); g.fillStyle = tg; g.fill();
+        g.save(); tab(); g.clip(); g.translate(2.5, 2.5); tab(); g.lineWidth = cs * .09; g.strokeStyle = 'rgba(255,255,255,.5)'; g.stroke();
+        g.translate(-5, -5); tab(); g.strokeStyle = 'rgba(10,5,40,.25)'; g.stroke();
+        if (iced) { g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 2; g.translate(2.5, 2.5); for (const k of [.25, .6]) { g.beginPath(); g.moveTo(x + w * k, y + h); g.lineTo(x + w * k + Math.min(w, h) * .5, y); g.stroke(); } }
+        g.restore(); tab(); g.lineWidth = 2.5; g.strokeStyle = INK; g.stroke();
+        if (iced) num(x + w / 2, y + h / 2, gt.ice - S.out, '#1F6FAE');
         else gateArrow(x + w / 2, y + h / 2, gt.side, cs * .3);
       }
       // crates
       for (const cr of L.crates || []) if (S.out < cr.n) {
         const rs = cr.cells.map(c => c[0]), cs2 = cr.cells.map(c => c[1]), r0 = Math.min(...rs), c0 = Math.min(...cs2), rw = Math.max(...cs2) - c0 + 1, rh = Math.max(...rs) - r0 + 1;
         const x = ox + c0 * cs + 3, y = oy + r0 * cs + 3, w = rw * cs - 6, h = rh * cs - 6;
-        g.beginPath(); g.roundRect(x, y, w, h, cs * .12); g.fillStyle = '#C98A50'; g.fill(); g.lineWidth = 3; g.strokeStyle = INK; g.stroke();
-        g.strokeStyle = '#8A5A36'; g.lineWidth = cs * .1; g.beginPath(); g.moveTo(x + 6, y + 6); g.lineTo(x + w - 6, y + h - 6); g.moveTo(x + w - 6, y + 6); g.lineTo(x + 6, y + h - 6); g.stroke();
+        g.save(); g.shadowColor = 'rgba(6,3,28,.55)'; g.shadowBlur = cs * .15; g.shadowOffsetY = cs * .1; g.beginPath(); g.roundRect(x, y + cs * .08, w, h, cs * .12); g.fillStyle = '#7A4A26'; g.fill(); g.restore();
+        const wg = g.createLinearGradient(x, y, x + w, y + h); wg.addColorStop(0, '#E2AC72'); wg.addColorStop(.5, '#C98A50'); wg.addColorStop(1, '#A86A35');
+        g.beginPath(); g.roundRect(x, y, w, h, cs * .12); g.fillStyle = wg; g.fill();
+        g.save(); g.beginPath(); g.roundRect(x, y, w, h, cs * .12); g.clip();
+        g.strokeStyle = 'rgba(90,50,20,.55)'; g.lineWidth = 1.5; for (let k = 1; k < rh * 3; k++) { g.beginPath(); g.moveTo(x, y + h * k / (rh * 3)); g.lineTo(x + w, y + h * k / (rh * 3)); g.stroke(); }
+        g.strokeStyle = '#8A5A36'; g.lineWidth = cs * .12; g.beginPath(); g.moveTo(x + 6, y + 6); g.lineTo(x + w - 6, y + h - 6); g.moveTo(x + w - 6, y + 6); g.lineTo(x + 6, y + h - 6); g.stroke();
+        g.translate(2.5, 2.5); g.beginPath(); g.roundRect(x, y, w, h, cs * .12); g.lineWidth = cs * .09; g.strokeStyle = 'rgba(255,240,210,.45)'; g.stroke(); g.restore();
+        g.beginPath(); g.roundRect(x, y, w, h, cs * .12); g.lineWidth = 2.5; g.strokeStyle = INK; g.stroke();
+        for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) { g.beginPath(); g.arc(px + (px === x ? 1 : -1) * cs * .16, py + (py === y ? 1 : -1) * cs * .16, cs * .07, 0, 7); g.fillStyle = '#C9CFDF'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = INK; g.stroke(); }
         g.beginPath(); g.roundRect(x + w / 2 - cs * .32, y + h / 2 - cs * .24, cs * .64, cs * .48, cs * .1); g.fillStyle = '#7A2E2E'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#FFD23F'; g.stroke();
         g.font = `700 ${cs * .34}px Fredoka, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(cr.n - S.out, x + w / 2, y + h / 2 + 1);
       }
@@ -476,7 +557,7 @@ export default {
       const lockOn = b.lock && S.blocks.some(k => k.key === b.lock && !k.gone), ice = b.ice && S.out < b.ice ? b.ice - S.out : 0;
       const key = [cs, dpr, JSON.stringify(b.cells), b.color, (b.layers || []).join('>'), b.axis || '', b.key || '', lockOn ? 1 : 0, ice].join('|');
       let sp = sprites.get(key); if (sp) return sp;
-      const rows = Math.max(...b.cells.map(c => c[0])) + 1, cols = Math.max(...b.cells.map(c => c[1])) + 1, pad = .25;
+      const rows = Math.max(...b.cells.map(c => c[0])) + 1, cols = Math.max(...b.cells.map(c => c[1])) + 1, pad = .42;
       sp = offscreen((cols + pad * 2) * cs, (rows + pad * 2) * cs); sp.pad = pad * cs; sp.w = sp.width / dpr; sp.h = sp.height / dpr;
       const keep = [ox, oy]; ox = oy = pad * cs; g = sp.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
       jelly(b, { r: 0, c: 0, pop: 0, out: 0 }, 0); g = main; [ox, oy] = keep;
