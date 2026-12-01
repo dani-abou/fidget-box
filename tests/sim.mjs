@@ -226,6 +226,10 @@ check('jelly gates levels: 60, every one solvable with the game rules', () => {
   const lv = JSON.parse(readFileSync(new URL('../src/data/jelly-levels.json', import.meta.url)));
   assert.equal(lv.length, 60);
   lv.forEach((L, k) => assert.ok(L.packed ? JL.shufflesToSolve(L, 80000) === L.shuffles : JL.solvable(L, 50000), `level ${k + 1} is solvable`));
+  const fused = lv.map((L, k) => [k + 1, L]).filter(([, L]) => L.blocks.some(b => b.fuse));
+  assert.ok(fused.length >= 6 && fused.every(([k, L]) => k >= 41 && !L.packed), 'fuse jellies from level 41, on regular boards');
+  for (const [k, L] of fused) for (const b of L.blocks) if (b.fuse) assert.ok(b.fuse >= 28 && b.fuse <= L.time, `level ${k}: a fuse (${b.fuse}s) fits the clock (${L.time}s)`);
+  assert.ok([49, 59].every(k => lv[k - 1].blocks.every(b => b.fuse)), 'levels 49 and 59 fuse every jelly');
   const packed = lv.filter(L => L.packed);
   assert.ok(packed.length >= 14 && packed.every(L => L.shuffles >= 1), 'every 4th level is packed and needs shuffling');
   for (const L of packed) { // filled: at most one small jelly's worth of empty floor

@@ -10,7 +10,7 @@ import { makeState, reachable, occupancy, gateFor, passGate, locked, won, absCel
 const INK = '#1A1238';
 const HUE = { red: '#FF5A6E', blue: '#4DA6FF', yellow: '#FFD23F', green: '#4FD67A', purple: '#A77BFF', orange: '#FF9A3C' };
 const BOOST = { freeze: { icon: '❄️', label: 'Freeze', cost: 40, tip: 'Stops the clock for 15 seconds.' },
-  hammer: { icon: '🔨', label: 'Hammer', cost: 60, tip: 'Tap ice, a chain, a crate or an icy gate to smash it.' },
+  hammer: { icon: '🔨', label: 'Hammer', cost: 60, tip: 'Tap ice, a chain, a fuse, a crate or an icy gate to smash it.' },
   rocket: { icon: '🚀', label: 'Rocket', cost: 90, tip: 'Tap a jelly to blast it off the board.' } };
 const starsFor = (left, total) => (left / total >= .5 ? 3 : left / total >= .25 ? 2 : 1);
 
@@ -47,7 +47,7 @@ export default {
     const tipEl = el.querySelector('.jg-tip'), undoBtn = el.querySelector('.undo');
     const prog = progress('jelly'), bank = loadSave('jelly') || { coins: 150 };
     let LEVELS = [], n = 1, L = null, S = null, hist = [], cs = 40, ox = 0, oy = 0, dpr = 1, dead = false, raf = 0, last = performance.now();
-    let timeLeft = 0, frozenFor = 0, phase = 'play', drag = null, armed = null, fx = [], view = [];
+    let fuses = [], timeLeft = 0, frozenFor = 0, phase = 'play', drag = null, armed = null, fx = [], view = [];
 
     const saveBank = () => writeSave('jelly', bank);
     function hud() {
@@ -61,6 +61,7 @@ export default {
     function start(level) {
       n = level; L = LEVELS[n - 1]; S = makeState(L); prog.play(n);
       hist = []; timeLeft = L.time; frozenFor = 0; phase = 'play'; drag = null; armed = null; fx = [];
+      fuses = L.blocks.map(b => b.fuse || 0); // fuse jellies' countdowns (undo doesn't rewind them)
       view = S.blocks.map(b => ({ r: b.r, c: b.c, path: [], out: 0, pop: 0 }));
       tipEl.textContent = L.tip || '';
       layout(); hud(); needDraw = true;
@@ -263,6 +264,7 @@ export default {
         const gate = (L.gates || []).find(gg => gg.ice && S.out < gg.ice && gateHit(gg, r, c));
         hist.push(snapshot());
         if (b && b.ice && S.out < b.ice) { b.ice = 0; used = true; }
+        else if (b && fuses[i] > 0) { fuses[i] = 0; used = true; burstAt(i, '#FFD25A'); }
         else if (b && b.lock) { delete b.lock; used = true; }
         else if (crate) { crate.n = 0; used = true; }
         else if (gate) { gate.ice = 0; used = true; }
@@ -292,6 +294,15 @@ export default {
           lastLv ? { label: 'Levels', primary: true, onClick: () => levelPicker(el, { count: LEVELS.length, prog, onPick: start }) } : { label: 'Next level', primary: true, onClick: () => start(n + 1) }],
       }), 600);
       hud();
+    }
+    function kaboom(i) { // a fuse ran out: the jelly blows and the level is lost
+      phase = 'over'; drag = null; const b = S.blocks[i];
+      for (let k = 0; k < 3; k++) burstAt(i, k ? HUE[b.color] : '#FFD25A');
+      for (let k = 0; k < 40; k++) { const cl = absCells(b)[0]; fx.push({ x: cl[1] + .5, y: cl[0] + .5, vx: (Math.random() - .5) * 12, vy: (Math.random() - .5) * 12, t: 0, life: .8, color: Math.random() < .5 ? '#FF8A3D' : '#FFD25A', size: .08 + Math.random() * .12, sq: Math.random() < .5, g: 3 }); }
+      b.gone = true; view[i].exit = 'up'; view[i].out = 1;
+      shake(cv); click(90, .5, .35, 'sawtooth'); buzz(120); hud();
+      setTimeout(() => !dead && panel(el, { title: 'Kaboom!', html: '<p style="text-align:center">A fuse ran out. Send fuse jellies out first, or 🔨 defuse one.</p>',
+        buttons: [{ label: 'Levels', onClick: () => levelPicker(el, { count: LEVELS.length, prog, onPick: start }) }, { label: 'Retry', primary: true, onClick: () => start(n) }] }), 700);
     }
     function timeUp() {
       phase = 'over'; click(220, .3, .2, 'sawtooth'); buzz(60); hud();
@@ -371,6 +382,17 @@ export default {
       g.lineJoin = 'round'; g.fillStyle = 'rgba(255,255,255,.95)'; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(26,18,56,.35)'; g.stroke();
       g.restore();
     }
+    // a fuse jelly's countdown: a round badge on its middle square, red and pulsing in the last 5s
+    function fuseBadge(b, v, left, t) {
+      const [r, c] = b.cells[b.cells.length >> 1], x = ox + (v.c + c + .5) * cs, y = oy + (v.r + r + .5) * cs;
+      const hot = left <= 5, pulse = hot ? 1 + Math.sin(t * 16) * .1 : 1, R = cs * .3 * pulse, sec = Math.ceil(left);
+      g.beginPath(); g.arc(x, y, R + cs * .05, 0, 7); g.fillStyle = INK; g.fill();
+      g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = hot ? '#E5303F' : '#3A2A7A'; g.fill();
+      g.lineWidth = Math.max(2, cs * .055); g.strokeStyle = hot ? '#FFD0D0' : '#FFD25A'; g.stroke();
+      // the fuse ring burns down over the countdown's last minute
+      g.beginPath(); g.arc(x, y, R - cs * .02, -Math.PI / 2, -Math.PI / 2 + Math.min(1, left / 60) * Math.PI * 2); g.lineWidth = cs * .04; g.strokeStyle = 'rgba(255,255,255,.55)'; g.stroke();
+      g.font = `700 ${cs * (sec >= 100 ? .22 : .28)}px Fredoka, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#FFFFFF'; g.fillText(sec, x, y + 1);
+    }
     function badge(x, y, ch) { g.font = `${cs * .34}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, x, y); }
     function num(x, y, v, color) {
       g.font = `700 ${cs * .42}px Fredoka, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -448,6 +470,7 @@ export default {
         }
         if (sc === 1) g.drawImage(sp, x, y, sp.w, sp.h);
         else { const cx = x + sp.w / 2, cy = y + sp.h / 2; g.drawImage(sp, cx - sp.w * sc / 2, cy - sp.h * sc / 2, sp.w * sc, sp.h * sc); }
+        if (fuses[i] > 0 && !b.gone) fuseBadge(b, v, fuses[i], t);
       }
       g.globalAlpha = 1;
       // hammer/rocket targeting hint
@@ -473,7 +496,10 @@ export default {
       const dt = Math.min(.05, (now - last) / 1000); last = now; const t = now / 1000;
       if (L) {
         if (phase === 'play' && document.visibilityState === 'visible' && !el.querySelector('.ov')) {
-          if (frozenFor > 0) frozenFor = Math.max(0, frozenFor - dt); else timeLeft -= dt;
+          if (frozenFor > 0) frozenFor = Math.max(0, frozenFor - dt); else {
+            timeLeft -= dt;
+            fuses.forEach((f, i) => { if (f > 0 && !S.blocks[i].gone) { fuses[i] = f - dt; if (fuses[i] <= 0 && phase === 'play') { fuses[i] = 0; kaboom(i); } } });
+          }
           if ((hudT -= dt) <= 0) { hudT = .25; hud(); }
           if (timeLeft <= 0) { timeLeft = 0; timeUp(); }
         }
@@ -489,7 +515,7 @@ export default {
         for (const [gt, f] of gateFlash) { const v = f - dt * 3.5; if (v <= 0) gateFlash.delete(gt); else gateFlash.set(gt, v); }
         fx = fx.filter(p => p.t < (p.life || .7));
         // only paint when something moved or changed: idle frames cost nothing
-        const busy = drag || armed || fx.length || gateFlash.size || view.some((v, i) => v.path.length || v.pop || (v.exit && v.out < 1) || (!v.exit && (v.r !== S.blocks[i].r || v.c !== S.blocks[i].c)));
+        const busy = drag || armed || fx.length || gateFlash.size || (phase === 'play' && fuses.some((f, i) => f > 0 && !S.blocks[i].gone)) || view.some((v, i) => v.path.length || v.pop || (v.exit && v.out < 1) || (!v.exit && (v.r !== S.blocks[i].r || v.c !== S.blocks[i].c)));
         if (busy || needDraw) { draw(t); needDraw = false; }
       }
       raf = requestAnimationFrame(frame);
@@ -499,7 +525,7 @@ export default {
     el.addEventListener('click', () => { needDraw = true; }); // buttons: undo, restart, boosters, panels
     const ro = new ResizeObserver(() => { layout(); needDraw = true; }); ro.observe(wrap);
     fetch(new URL('../data/jelly-levels.json', import.meta.url)).then(r => r.json()).then(l => { if (dead) return; LEVELS = l; start(prog.last); raf = requestAnimationFrame(frame); });
-    el._jelly = { get S() { return S; }, get L() { return L; }, moveTo: (i, r, c) => moveTo(i, r, c), reachable: i => reachable(S, i), start, get phase() { return phase; } }; // for the automated checks
+    el._jelly = { get fuses() { return fuses; }, get S() { return S; }, get L() { return L; }, moveTo: (i, r, c) => moveTo(i, r, c), reachable: i => reachable(S, i), start, get phase() { return phase; } }; // for the automated checks
     return () => { dead = true; cancelAnimationFrame(raf); ro.disconnect(); };
   },
 };

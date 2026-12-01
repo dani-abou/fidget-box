@@ -143,7 +143,7 @@ function build(n) {
     const late = shuffle(placed.filter(b => b.e >= 2 && !b.ice))[0];
     if (late) { const key = pick(byE.filter(k => k.e < late.e && !k.key && !k.lock)); if (key) { key.key = 'k1'; late.lock = 'k1'; } }
   }
-  L.blocks = placed.map(({ e, ...b }) => b);
+  L.blocks = placed.map(b => ({ ...b })); // keeps e (exit order) until fuses are set, then drops it
   L.time = Math.round((30 + placed.length * 8 + (n > 20 ? 20 : 0)) / 5) * 5; // about 8s a jelly
   return L;
 }
@@ -207,5 +207,21 @@ for (let n = 1; n <= 60; n++) {
   const f = [L.blocks.some(b => b.axis) && 'arrows', L.blocks.some(b => b.ice) && 'ice', L.gates.some(g => g.ice) && 'icy gate', L.blocks.some(b => b.inner) && 'double', L.blocks.some(b => b.lock) && 'chain', L.crates.length && 'crate'].filter(Boolean);
   console.log(`${String(n).padStart(2)}  ${L.w}x${L.h}  ${String(L.blocks.length).padStart(2)} jellies  ${L.gates.length} gates  ${L.time}s  ${L.packed ? `PACKED, ${L.shuffles} shuffles` : f.join(' ')}`);
 }
+// Fuse jellies (from level 41, regular boards only): a countdown badge; let it reach zero and the
+// level is lost. Set after building, with their own seeded dice, so the layouts don't change. A fuse
+// is 20s plus 8s for each jelly that leaves before it in the board's working order, so following
+// that order at a steady pace always beats every fuse. 49 and 59 fuse every jelly.
+let fseed = 7331; const frnd = () => ((fseed = (fseed * 1664525 + 1013904223) >>> 0) / 4294967296);
+levels.forEach((L, k) => {
+  const n = k + 1;
+  if (n >= 41 && !L.packed) {
+    const all = n === 49 || n === 59, pickN = all ? L.blocks.length : frnd() < .6 ? 1 + Math.floor(frnd() * 3) : 0;
+    const order = [...L.blocks].sort(() => frnd() - .5).slice(0, pickN);
+    for (const b of order) b.fuse = 20 + 8 * (b.e + 1);
+    if (order.length && !levels.slice(0, k).some(x => x.blocks.some(b => b.fuse))) L.tip = 'Fuse jellies: get them out before the countdown hits zero!';
+    if (all) L.tip = 'Every jelly has a fuse. Mind the order!';
+  }
+  for (const b of L.blocks) delete b.e;
+});
 writeFileSync(OUT, JSON.stringify(levels));
 console.log('wrote', OUT.pathname);
