@@ -34,12 +34,12 @@ const shapesFor = n => [
 ];
 
 // What each level adds, and its first-time tip
-const FEATURES = { arrows: 7, ice: 10, frozenGate: 16, layered: 22, chain: 28, crate: 34 };
+const FEATURES = { arrows: 7, ice: 10, frozenGate: 16, layered: 22, chain: 28, crate: 34, link: 38 };
 const TIPS = {
   1: 'Drag a jelly to the gate of its colour to send it out.', 2: 'Jellies slide around each other. Order matters!',
   3: 'Big jellies only fit through gates as wide as they are.', 7: 'Striped jellies only slide one way.',
   10: 'Frozen jellies thaw after that many others have left.', 16: 'An icy gate opens after that many jellies have left.',
-  22: 'Double jellies: the first gate peels the outside colour, then send the inside one out.',
+  22: 'Layered jellies: a gate of the outside colour peels one layer off. Keep going until the last colour leaves.',
   28: 'A chained jelly is free once the jelly with the matching key is gone.',
   34: 'Crates are in the way until that many jellies have left.',
 };
@@ -111,15 +111,21 @@ function build(n) {
       if (b.cells.some(([dr, dc]) => { const rr = b.r + dr, cc = b.c + dc; return !fl(rr, cc) || occ[rr * w + cc] !== -1; })) continue;
       if (!fitsGate(S, placed.length, gOut, occ)) continue;
       let reach = reachable(S, placed.length, occ);
-      let peelColor = null;
-      if (layered) { // from the inner gate, reach a spot against an outer-colour gate, then go on from there
-        const outer = pick(colors.filter(c => c !== gOut.color));
+      // layers: from the innermost colour's gate, reach a spot against a gate of the next colour out,
+      // and so on outward; forward, the jelly peels them off in the reverse order
+      const depth = layered ? 1 + ri(1, n < 35 ? 1 : n < 50 ? 2 : 3) : 1, chainC = [gOut.color];
+      let stuck = false;
+      for (let d = 1; d < depth && !stuck; d++) {
+        const outer = pick(colors.filter(c => c !== chainC[chainC.length - 1]));
         const gates2 = L.gates.filter(g => g.color === outer && (!g.ice || e >= g.ice));
-        const spots = shuffle([...reach.keys()]).filter(k => { b.r = Math.floor(k / w); b.c = k % w; S.blocks[placed.length] = { ...b, color: outer }; return gates2.some(g => fitsGate(S, placed.length, g, occ)); });
-        if (!spots.length) continue;
-        const k = spots[0]; b.r = Math.floor(k / w); b.c = k % w; S.blocks[placed.length] = b;
-        reach = reachable(S, placed.length, occ); peelColor = outer;
+        const spots = shuffle([...reach.keys()]).filter(k => { S.blocks[placed.length] = { ...b, r: Math.floor(k / w), c: k % w, color: outer }; return gates2.some(g => fitsGate(S, placed.length, g, occ)); });
+        S.blocks[placed.length] = b;
+        if (!spots.length) { stuck = true; break; }
+        b.r = Math.floor(spots[0] / w); b.c = spots[0] % w;
+        reach = reachable(S, placed.length, occ); chainC.push(outer);
       }
+      if (stuck) continue;
+      const peelColor = chainC.length > 1 ? chainC[chainC.length - 1] : null, under = chainC.slice(0, -1).reverse();
       // final spot: reachable, off the crates, not already able to leave, as far in as possible
       const entry = [r0, c0];
       const finals = [...reach.keys()].map(k => [Math.floor(k / w), k % w]).filter(([r, c]) => {
@@ -131,7 +137,7 @@ function build(n) {
       const snug = ([r, c]) => { let s = 0; for (const [dr, dc] of cells) for (const [a, bb] of Object.values(DIRS)) { const rr = r + dr + a, cc = c + dc + bb; if (!fl(rr, cc) || placed.some(p => p.cells.some(([x, y]) => p.r + x === rr && p.c + y === cc))) s++; } return s + (Math.abs(r - entry[0]) + Math.abs(c - entry[1])) * .6 + rnd() * 2; };
       finals.sort((p, q) => snug(q) - snug(p));
       const [fr, fc] = finals[0];
-      const blk = { cells, r: fr, c: fc, color: peelColor || gOut.color, ...(peelColor ? { inner: gOut.color } : {}), ...(axis ? { axis } : {}), e };
+      const blk = { cells, r: fr, c: fc, color: peelColor || gOut.color, ...(peelColor ? { layers: under } : {}), ...(axis ? { axis } : {}), e };
       placed.push(blk); done = true;
     }
     if (!done) return null;
@@ -145,6 +151,22 @@ function build(n) {
   }
   L.blocks = placed.map(b => ({ ...b })); // keeps e (exit order) until fuses are set, then drops it
   L.time = Math.round((30 + placed.length * 8 + (n > 20 ? 20 : 0)) / 5) * 5; // about 8s a jelly
+  if (n >= FEATURES.link && rnd() < .75) { // linked pieces: neighbours that move as one until one leaves
+    const touch = (a, b2) => a.cells.some(([r, c]) => b2.cells.some(([r2, c2]) => Math.abs(a.r + r - b2.r - r2) + Math.abs(a.c + c - b2.c - c2) === 1));
+    const plain = x => !x.axis && !x.ice && !x.lock && !x.key && !x.link;
+    let made = 0;
+    for (const a of shuffle(L.blocks.filter(plain))) {
+      if (made >= (n >= 50 ? 2 : 1)) break;
+      const mates = shuffle(L.blocks.filter(x => x !== a && plain(x) && x.color !== a.color && touch(a, x)));
+      for (const m of mates) {
+        a.link = m.link = 'g' + made;
+        const third = n >= 50 && rnd() < .4 ? L.blocks.find(x => x !== a && x !== m && plain(x) && (touch(a, x) || touch(m, x))) : null;
+        if (third) third.link = a.link;
+        if (solvable(L, 20000)) { made++; break; }
+        delete a.link; delete m.link; if (third) delete third.link;
+      }
+    }
+  }
   return L;
 }
 
@@ -204,7 +226,7 @@ for (let n = 1; n <= 60; n++) {
   if (!L) throw new Error('no level ' + n);
   if (TIPS[n]) L.tip = TIPS[n];
   levels.push(L);
-  const f = [L.blocks.some(b => b.axis) && 'arrows', L.blocks.some(b => b.ice) && 'ice', L.gates.some(g => g.ice) && 'icy gate', L.blocks.some(b => b.inner) && 'double', L.blocks.some(b => b.lock) && 'chain', L.crates.length && 'crate'].filter(Boolean);
+  const f = [L.blocks.some(b => b.axis) && 'arrows', L.blocks.some(b => b.ice) && 'ice', L.gates.some(g => g.ice) && 'icy gate', L.blocks.some(b => b.layers) && 'layers ' + Math.max(...L.blocks.map(b => (b.layers?.length || 0) + 1)), L.blocks.some(b => b.link) && 'linked', L.blocks.some(b => b.lock) && 'chain', L.crates.length && 'crate'].filter(Boolean);
   console.log(`${String(n).padStart(2)}  ${L.w}x${L.h}  ${String(L.blocks.length).padStart(2)} jellies  ${L.gates.length} gates  ${L.time}s  ${L.packed ? `PACKED, ${L.shuffles} shuffles` : f.join(' ')}`);
 }
 // Fuse jellies (from level 41, regular boards only): a countdown badge; let it reach zero and the
@@ -215,11 +237,10 @@ let fseed = 7331; const frnd = () => ((fseed = (fseed * 1664525 + 1013904223) >>
 levels.forEach((L, k) => {
   const n = k + 1;
   if (n >= 41 && !L.packed) {
-    const all = n === 49 || n === 59, pickN = all ? L.blocks.length : frnd() < .6 ? 1 + Math.floor(frnd() * 3) : 0;
+    const pickN = frnd() < .55 ? 1 + Math.floor(frnd() * 3) : 0; // a few jellies, on some levels
     const order = [...L.blocks].sort(() => frnd() - .5).slice(0, pickN);
     for (const b of order) b.fuse = 20 + 8 * (b.e + 1);
     if (order.length && !levels.slice(0, k).some(x => x.blocks.some(b => b.fuse))) L.tip = 'Fuse jellies: get them out before the countdown hits zero!';
-    if (all) L.tip = 'Every jelly has a fuse. Mind the order!';
   }
   for (const b of L.blocks) delete b.e;
 });

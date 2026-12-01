@@ -222,14 +222,29 @@ check('jelly gates: gates, fit, ice, chains, layers, crates, one-way', () => {
   assert.ok(!JL.locked(C, C.blocks[2]) && JL.reachable(C, 0).has(1 * 4 + 2), 'key gone: chain off; one out: crate gone');
 });
 
+check('jelly gates: deep layers peel one at a time; linked pieces move as one and split on exit', () => {
+  const G = [{ side: 'right', line: 3, from: 0, len: 1, color: 'red' }, { side: 'right', line: 3, from: 1, len: 1, color: 'blue' }, { side: 'right', line: 3, from: 2, len: 1, color: 'green' }];
+  const D = JL.makeState({ w: 4, h: 3, floor: ['....', '....', '....'], crates: [], gates: G, blocks: [{ cells: [[0, 0]], r: 0, c: 3, color: 'red', layers: ['blue', 'green'] }] });
+  assert.equal(JL.passGate(D, 0), 'peeled'); assert.equal(D.blocks[0].color, 'blue');
+  assert.equal(JL.passGate(D, 0), 'peeled'); assert.equal(D.blocks[0].color, 'green');
+  assert.equal(JL.passGate(D, 0), 'out', 'three colours, three gates');
+  const K = JL.makeState({ w: 5, h: 3, floor: ['.....', '.....', '.....'], crates: [], gates: [{ side: 'right', line: 4, from: 1, len: 1, color: 'red' }],
+    blocks: [{ cells: [[0, 0]], r: 1, c: 0, color: 'blue', link: 'a' }, { cells: [[0, 0]], r: 1, c: 1, color: 'red', link: 'a' }, { cells: [[0, 0]], r: 0, c: 0, color: 'blue' }] });
+  assert.deepEqual(JL.group(K, 0), [0, 1], 'linked jellies are one piece');
+  JL.moveGroup(K, 0, 1, 3); assert.equal(K.blocks[1].c, 4, 'moving one moves its partner');
+  const hit = JL.groupGate(K, 0); assert.ok(hit && hit.m === 1, 'the red member is against its gate');
+  JL.passGate(K, hit.m); assert.ok(K.blocks[1].gone && !K.blocks[0].link, 'it leaves and the piece comes apart');
+  assert.deepEqual(JL.group(K, 0), [0]);
+});
+
 check('jelly gates levels: 60, every one solvable with the game rules', () => {
   const lv = JSON.parse(readFileSync(new URL('../src/data/jelly-levels.json', import.meta.url)));
   assert.equal(lv.length, 60);
   lv.forEach((L, k) => assert.ok(L.packed ? JL.shufflesToSolve(L, 80000) === L.shuffles : JL.solvable(L, 50000), `level ${k + 1} is solvable`));
   const fused = lv.map((L, k) => [k + 1, L]).filter(([, L]) => L.blocks.some(b => b.fuse));
-  assert.ok(fused.length >= 6 && fused.every(([k, L]) => k >= 41 && !L.packed), 'fuse jellies from level 41, on regular boards');
+  assert.ok(fused.length >= 4 && fused.every(([k, L]) => k >= 41 && !L.packed && L.blocks.filter(b => b.fuse).length <= 3), 'a few fuse jellies, on some levels from 41');
+  assert.ok(lv.some(L => L.blocks.some(b => b.link)) && lv.some(L => L.blocks.some(b => (b.layers?.length || 0) >= 2)), 'there are linked pieces and 3-colour jellies');
   for (const [k, L] of fused) for (const b of L.blocks) if (b.fuse) assert.ok(b.fuse >= 28 && b.fuse <= L.time, `level ${k}: a fuse (${b.fuse}s) fits the clock (${L.time}s)`);
-  assert.ok([49, 59].every(k => lv[k - 1].blocks.every(b => b.fuse)), 'levels 49 and 59 fuse every jelly');
   const packed = lv.filter(L => L.packed);
   assert.ok(packed.length >= 14 && packed.every(L => L.shuffles >= 1), 'every 4th level is packed and needs shuffling');
   for (const L of packed) { // filled: at most one small jelly's worth of empty floor

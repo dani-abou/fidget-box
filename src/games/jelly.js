@@ -5,7 +5,7 @@ import { ac, buzz, click, tone } from '../lib/sound.js';
 import { progress, loadSave, writeSave } from '../lib/progress.js';
 import { panel, levelPicker, starsHTML, pills } from '../lib/ui.js';
 import { confetti, floater, shake } from '../lib/fx.js';
-import { makeState, reachable, occupancy, gateFor, passGate, locked, won, absCells, DIRS, freeAt } from './jelly/logic.js';
+import { makeState, reachable, occupancy, gateFor, passGate, locked, won, absCells, DIRS, freeAt, group, groupCells, moveGroup, groupLocked, groupGate, remove } from './jelly/logic.js';
 
 const INK = '#1A1238';
 const HUE = { red: '#FF5A6E', blue: '#4DA6FF', yellow: '#FFD23F', green: '#4FD67A', purple: '#A77BFF', orange: '#FF9A3C' };
@@ -90,13 +90,17 @@ export default {
       for (const k of reach.keys()) { const d = Math.hypot(tr - Math.floor(k / W), tc - k % W); if (d < bd - 1e-6) { bd = d; best = k; } }
       if (best === b.r * W + b.c) return;
       const path = []; for (let k = best; k !== -1 && k !== b.r * W + b.c; k = reach.get(k)) path.unshift([Math.floor(k / W), k % W]);
-      view[i].path.push(...path); b.r = Math.floor(best / W); b.c = best % W;
+      const offs = group(S, i).map(m => [m, S.blocks[m].r - b.r, S.blocks[m].c - b.c]);
+      for (const [m, dr, dc] of offs) view[m].path.push(...path.map(([r, c]) => [r + dr, c + dc]));
+      moveGroup(S, i, Math.floor(best / W), best % W);
       click(700 + path.length * 40, .02, .08, 'triangle');
       checkGate(i);
     }
-    function checkGate(i) {
-      const gt = gateFor(S, i); if (!gt) return;
+    function checkGate(held) { // the piece held by `held`: whichever member is against its gate goes
+      const hit = groupGate(S, held); if (!hit) return;
+      const gt = hit.g, i = hit.m, wasLinked = !!S.blocks[i].link;
       const res = passGate(S, i);
+      if (wasLinked && res === 'out') click(700, .06, .12, 'square'); // the rest of the piece comes apart
       if (res === 'out') { // gone at once, in a spray of its colour out through the gate (no slide-out)
         view[i].exit = gt.side; view[i].out = 1; drag = null; tone(880); buzz(15);
         gateSpray(gt, HUE[gt.color], 44); gateFlash.set(gt, 1);
@@ -145,15 +149,17 @@ export default {
       if (armed) return useBoost(armed, r, c, i);
       if (i < 0) return;
       const b = S.blocks[i];
-      if (locked(S, b)) {
+      if (groupLocked(S, i)) {
         shake(cv); click(160, .08, .12, 'square'); buzz(20);
-        const why = b.ice && S.out < b.ice ? `Frozen: ${b.ice - S.out} more to go` : 'Chained: free its key first';
+        const lb = group(S, i).map(j => S.blocks[j]).find(x => locked(S, x)) || b;
+        const why = lb.ice && S.out < lb.ice ? `Frozen: ${lb.ice - S.out} more to go` : 'Chained: free its key first';
         const bx = cv.getBoundingClientRect(), ex = el.getBoundingClientRect();
         floater(el, e.clientX - ex.left, e.clientY - ex.top - 20, why); return;
       }
       cv.setPointerCapture(e.pointerId);
       hist.push(snapshot()); if (hist.length > 60) hist.shift();
-      drag = { i, r0: b.r, c0: b.c, pr: r, pc: c, fr: b.r, fc: b.c, occ: occupancy(S, i), lastCell: b.r * 100 + b.c, trail: [[performance.now(), r, c]], rect: cv.getBoundingClientRect() };
+      const members = group(S, i); // a linked piece moves as one
+      drag = { i, members, offs: members.map(m => [m, S.blocks[m].r - b.r, S.blocks[m].c - b.c]), gc: groupCells(S, i), r0: b.r, c0: b.c, pr: r, pc: c, fr: b.r, fc: b.c, occ: occupancy(S, members), lastCell: b.r * 100 + b.c, trail: [[performance.now(), r, c]], rect: cv.getBoundingClientRect() };
       click(500, .02, .1, 'sine');
     });
     // Smooth dragging: the jelly follows your finger in any direction (diagonals too) in small
@@ -162,8 +168,9 @@ export default {
     const STEP = .1, EASE = .45;
     const near = v => Math.abs(v - Math.round(v));
     function glide(tr, tc) {
-      const d = drag, b = S.blocks[d.i], ok = (r, c) => freeAt(S, d.i, r, c, d.occ);
-      let dy = b.axis === 'h' ? 0 : tr - d.fr, dx = b.axis === 'v' ? 0 : tc - d.fc;
+      const d = drag, b = S.blocks[d.i], ok = (r, c) => freeAt(S, d.i, r, c, d.occ, d.gc);
+      const axes = new Set(d.members.map(m => S.blocks[m].axis).filter(Boolean)); if (axes.size > 1) return;
+      const ax = [...axes][0]; let dy = ax === 'h' ? 0 : tr - d.fr, dx = ax === 'v' ? 0 : tc - d.fc;
       const n = Math.ceil(Math.max(Math.abs(dy), Math.abs(dx)) / STEP);
       for (let k = 0; k < n && drag; k++) {
         const sy = dy / n, sx = dx / n;
@@ -180,11 +187,11 @@ export default {
         if (ok(d.fr + sy, d.fc + sx)) { d.fr += sy; d.fc += sx; }
         else if (Math.abs(sx) >= Math.abs(sy)) { tryX() || ease(true, sx) || tryY() || ease(false, sy); }
         else { tryY() || ease(false, sy) || tryX() || ease(true, sx); }
-        view[d.i].r = d.fr; view[d.i].c = d.fc; view[d.i].path = [];
+        for (const [m, or, oc] of d.offs) { view[m].r = d.fr + or; view[m].c = d.fc + oc; view[m].path = []; }
         // lined up with a square? that's where it is now; on a gate of its colour it leaves
         const rr = Math.round(d.fr), rc = Math.round(d.fc);
         if (near(d.fr) < .22 && near(d.fc) < .22 && rr * 100 + rc !== d.lastCell) {
-          d.lastCell = rr * 100 + rc; b.r = rr; b.c = rc; d.moved = true;
+          d.lastCell = rr * 100 + rc; moveGroup(S, d.i, rr, rc); d.moved = true;
           click(720 + (rr + rc) * 25, .015, .06, 'triangle');
           checkGate(d.i);
         }
@@ -216,23 +223,24 @@ export default {
       if (Math.hypot(vr, vc) < 9) return false; // cells per second
       let dr = 0, dc = 0;
       if (Math.abs(vc) >= Math.abs(vr)) dc = Math.sign(vc); else dr = Math.sign(vr);
-      if ((b.axis === 'h' && dr) || (b.axis === 'v' && dc)) return false;
+      if (d.members.some(m => (S.blocks[m].axis === 'h' && dr) || (S.blocks[m].axis === 'v' && dc))) return false;
       const occ = d.occ, path = [];
-      while (freeAt(S, i, b.r + dr, b.c + dc, occ)) {
-        b.r += dr; b.c += dc; path.push([b.r, b.c]);
-        if (gateFor(S, i)) break;
+      while (freeAt(S, i, b.r + dr, b.c + dc, occ, d.gc)) {
+        moveGroup(S, i, b.r + dr, b.c + dc); path.push([b.r, b.c]);
+        if (groupGate(S, i, occ)) break;
       }
       if (!path.length) return false;
-      view[i].path.push(...path); click(900, .02, .08, 'triangle');
+      for (const [m, or, oc] of d.offs) view[m].path.push(...path.map(([r, c]) => [r + or, c + oc]));
+      click(900, .02, .08, 'triangle');
       return true;
     }
     const up = () => {
       if (drag) {
         const b = S.blocks[drag.i];
-        b.r = Math.round(drag.fr); b.c = Math.round(drag.fc); // the nearest square is always free
-        view[drag.i].r = drag.fr; view[drag.i].c = drag.fc;
+        moveGroup(S, drag.i, Math.round(drag.fr), Math.round(drag.fc)); // the nearest square is always free
+        for (const [m, or, oc] of drag.offs) { view[m].r = drag.fr + or; view[m].c = drag.fc + oc; }
         const flung = flick(drag.i);
-        if (!flung && b.r === drag.r0 && b.c === drag.c0 && !gateFor(S, drag.i)) hist.pop(); else checkGate(drag.i); // a tap sends out a jelly already at its gate
+        if (!flung && b.r === drag.r0 && b.c === drag.c0 && !groupGate(S, drag.i)) hist.pop(); else checkGate(drag.i); // a tap sends out a jelly already at its gate
       }
       drag = null; hud();
     };
@@ -254,7 +262,7 @@ export default {
       const bo = BOOST[k]; let used = false;
       if (k === 'rocket' && i >= 0) {
         hist.push(snapshot()); const b = S.blocks[i];
-        b.gone = true; S.out++; view[i].exit = 'up'; burstAt(i, HUE[b.color]); used = true;
+        remove(S, i); view[i].exit = 'up'; view[i].out = 1; burstAt(i, HUE[b.color]); used = true;
         if (won(S)) setTimeout(win, 500);
       }
       if (k === 'hammer') {
@@ -333,7 +341,8 @@ export default {
       const base = HUE[b.color], wob = 0;
       g.fillStyle = 'rgba(0,0,0,.28)'; roundCells(rel, cs * .07, cs * .26, x0, y0 + cs * .07); g.fill();
       roundCells(rel, cs * .06 - wob, cs * .26, x0, y0); g.fillStyle = base; g.fill(); g.lineWidth = Math.max(2, cs * .06); g.strokeStyle = INK; g.stroke();
-      if (b.inner) { roundCells(rel, cs * .24, cs * .16, x0, y0); g.fillStyle = HUE[b.inner]; g.fill(); g.lineWidth = Math.max(1.5, cs * .04); g.stroke(); }
+      // layers underneath, each a ring further in (as many as it has)
+      (b.layers || []).forEach((col, k) => { const inset = cs * (.2 + k * .1); roundCells(rel, inset, cs * Math.max(.08, .18 - k * .03), x0, y0); g.fillStyle = HUE[col]; g.fill(); g.lineWidth = Math.max(1.5, cs * .04); g.stroke(); });
       // gloss and a face on the first cell
       g.fillStyle = 'rgba(255,255,255,.42)';
       for (const [r, c] of rel) { g.beginPath(); g.roundRect(x0 + c * cs + cs * .16, y0 + r * cs + cs * .14, cs * .3, cs * .12, cs * .06); g.fill(); }
@@ -393,6 +402,26 @@ export default {
       g.beginPath(); g.arc(x, y, R - cs * .02, -Math.PI / 2, -Math.PI / 2 + Math.min(1, left / 60) * Math.PI * 2); g.lineWidth = cs * .04; g.strokeStyle = 'rgba(255,255,255,.55)'; g.stroke();
       g.font = `700 ${cs * (sec >= 100 ? .22 : .28)}px Fredoka, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#FFFFFF'; g.fillText(sec, x, y + 1);
     }
+    // linked jellies: a bright clasp across every edge where two members of one piece meet
+    function drawLinks() {
+      const seen = new Set();
+      S.blocks.forEach((a, i) => {
+        if (a.gone || !a.link) return;
+        S.blocks.forEach((b2, j) => {
+          if (j <= i || b2.gone || b2.link !== a.link) return;
+          const va = view[i], vb = view[j];
+          for (const [r1, c1] of a.cells) for (const [r2, c2] of b2.cells) {
+            const R1 = a.r + r1, C1 = a.c + c1, R2 = b2.r + r2, C2 = b2.c + c2;
+            if (Math.abs(R1 - R2) + Math.abs(C1 - C2) !== 1) continue;
+            const k = [R1, C1, R2, C2].join(); if (seen.has(k)) continue; seen.add(k);
+            const x = ox + ((va.c + c1 + .5) + (vb.c + c2 + .5)) / 2 * cs, y = oy + ((va.r + r1 + .5) + (vb.r + r2 + .5)) / 2 * cs, hz = R1 === R2;
+            const w = hz ? cs * .34 : cs * .5, h = hz ? cs * .5 : cs * .34;
+            g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, cs * .1); g.fillStyle = '#F4F1FF'; g.fill(); g.lineWidth = Math.max(2, cs * .05); g.strokeStyle = INK; g.stroke();
+            g.fillStyle = '#9C8FC4'; for (const s2 of [-1, 1]) { g.beginPath(); g.arc(x + (hz ? 0 : s2 * cs * .12), y + (hz ? s2 * cs * .12 : 0), cs * .045, 0, 7); g.fill(); }
+          }
+        });
+      });
+    }
     function badge(x, y, ch) { g.font = `${cs * .34}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, x, y); }
     function num(x, y, v, color) {
       g.font = `700 ${cs * .42}px Fredoka, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -445,7 +474,7 @@ export default {
     }
     function sprite(b) {
       const lockOn = b.lock && S.blocks.some(k => k.key === b.lock && !k.gone), ice = b.ice && S.out < b.ice ? b.ice - S.out : 0;
-      const key = [cs, dpr, JSON.stringify(b.cells), b.color, b.inner || '', b.axis || '', b.key || '', lockOn ? 1 : 0, ice].join('|');
+      const key = [cs, dpr, JSON.stringify(b.cells), b.color, (b.layers || []).join('>'), b.axis || '', b.key || '', lockOn ? 1 : 0, ice].join('|');
       let sp = sprites.get(key); if (sp) return sp;
       const rows = Math.max(...b.cells.map(c => c[0])) + 1, cols = Math.max(...b.cells.map(c => c[1])) + 1, pad = .25;
       sp = offscreen((cols + pad * 2) * cs, (rows + pad * 2) * cs); sp.pad = pad * cs; sp.w = sp.width / dpr; sp.h = sp.height / dpr;
@@ -458,13 +487,13 @@ export default {
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cv.width, cv.height);
       g.drawImage(boardLayer(), 0, 0, cv.width / dpr, cv.height / dpr);
       // jellies (the one you hold on top, lifted a touch)
-      const order = S.blocks.map((b, i) => i).sort((a, b) => (drag?.i === a) - (drag?.i === b));
+      const held = new Set(drag?.members || []), order = S.blocks.map((b, i) => i).sort((a, b) => held.has(a) - held.has(b));
       for (const i of order) {
         const b = S.blocks[i], v = view[i]; if (b.gone && (!v.exit || v.out >= 1)) continue;
         const sp = sprite(b), x = ox + v.c * cs - sp.pad, y = oy + v.r * cs - sp.pad;
         const sc = v.pop ? 1 + Math.sin(v.pop * Math.PI) * .08 : 1;
         g.globalAlpha = v.exit ? Math.max(0, 1 - v.out) : 1;
-        if (drag?.i === i) { // the one you're holding: a bright white outline
+        if (held.has(i)) { // the piece you're holding: a bright white outline
           const keep = g; g = main; roundCells(b.cells, -cs * .02, cs * .3, ox + v.c * cs, oy + v.r * cs);
           g.lineWidth = Math.max(3, cs * .09); g.strokeStyle = '#FFFFFF'; g.shadowColor = 'rgba(255,255,255,.8)'; g.shadowBlur = cs * .25; g.stroke(); g.shadowBlur = 0; g = keep;
         }
@@ -472,6 +501,7 @@ export default {
         else { const cx = x + sp.w / 2, cy = y + sp.h / 2; g.drawImage(sp, cx - sp.w * sc / 2, cy - sp.h * sc / 2, sp.w * sc, sp.h * sc); }
         if (fuses[i] > 0 && !b.gone) fuseBadge(b, v, fuses[i], t);
       }
+      drawLinks();
       g.globalAlpha = 1;
       // hammer/rocket targeting hint
       if (armed) { g.strokeStyle = '#FFD25A'; g.lineWidth = 3; g.setLineDash([8, 6]); g.lineDashOffset = -t * 30; g.beginPath(); g.roundRect(ox - 2, oy - 2, L.w * cs + 4, L.h * cs + 4, 8); g.stroke(); g.setLineDash([]); }
@@ -507,7 +537,7 @@ export default {
         view.forEach((v, i) => {
           const b = S.blocks[i];
           if (v.path.length) { const [tr, tc] = v.path[0], d = Math.hypot(tr - v.r, tc - v.c), step = dt * 36; if (d <= step) { v.r = tr; v.c = tc; v.path.shift(); } else { v.r += (tr - v.r) / d * step; v.c += (tc - v.c) / d * step; } }
-          else if (!v.exit && drag?.i !== i) { const k = Math.min(1, dt * 32); v.r += (b.r - v.r) * k; v.c += (b.c - v.c) * k; if (Math.abs(b.r - v.r) + Math.abs(b.c - v.c) < .01) { v.r = b.r; v.c = b.c; } } // settle onto the square
+          else if (!v.exit && !drag?.members.includes(i)) { const k = Math.min(1, dt * 32); v.r += (b.r - v.r) * k; v.c += (b.c - v.c) * k; if (Math.abs(b.r - v.r) + Math.abs(b.c - v.c) < .01) { v.r = b.r; v.c = b.c; } } // settle onto the square
           if (v.exit && !v.path.length) { const [dr, dc] = DIRS[v.exit]; v.out += dt * 4; v.r += dr * dt * 14; v.c += dc * dt * 14; }
           if (v.pop) v.pop = Math.max(0, v.pop - dt * 3);
         });
