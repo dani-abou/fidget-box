@@ -27,7 +27,8 @@ export default {
     <g fill="#0D0920"><circle cx="28" cy="33" r="2.5"/><circle cx="38" cy="33" r="2.5"/><circle cx="40" cy="67" r="2.5"/><circle cx="50" cy="67" r="2.5"/></g>
     <g fill="#fff" opacity=".55"><rect x="22" y="22" width="10" height="5" rx="2.5"/><rect x="56" y="22" width="10" height="5" rx="2.5"/><rect x="22" y="56" width="14" height="5" rx="2.5"/></g></svg>`,
   css: `
-.jg-wrap{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:6px 10px 14px}
+.jg-fx{position:absolute;left:0;top:0;pointer-events:none;z-index:1}
+.jg-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:6px 10px 14px}
 .jg-board{touch-action:none;display:block}
 .jg-tip{max-width:460px;min-height:1.3em;text-align:center;color:var(--muted);font-size:14px;line-height:1.3;margin:0}
 .jg-boosts{display:flex;gap:12px}
@@ -39,8 +40,9 @@ export default {
 
   init(el) {
     el.innerHTML = `<div class="gbar"><span class="stat"></span><button class="ibtn undo" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button><button class="ibtn restart" aria-label="Restart level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 3v5h-5"/></svg></button><button class="ibtn lvls" aria-label="Levels"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg></button></div>
-      <div class="jg-wrap"><canvas class="jg-board"></canvas><p class="jg-tip"></p><div class="jg-boosts">${Object.entries(BOOST).map(([k, b]) => `<button class="jg-boost" data-b="${k}" aria-label="${b.label}">${b.icon}<b>${b.cost}</b></button>`).join('')}</div></div>`;
+      <div class="jg-wrap"><canvas class="jg-board"></canvas><canvas class="jg-fx"></canvas><p class="jg-tip"></p><div class="jg-boosts">${Object.entries(BOOST).map(([k, b]) => `<button class="jg-boost" data-b="${k}" aria-label="${b.label}">${b.icon}<b>${b.cost}</b></button>`).join('')}</div></div>`;
     const stat = el.querySelector('.stat'), wrap = el.querySelector('.jg-wrap'), cv = el.querySelector('canvas'), main = cv.getContext('2d');
+    const fxCv = el.querySelector('.jg-fx'), fxg = fxCv.getContext('2d'); let fbx = 0, fby = 0; // particles fly over the whole play area, past the board's edge
     let g = main; // drawing goes here; swapped to an offscreen canvas while caching a picture
     const tipEl = el.querySelector('.jg-tip'), undoBtn = el.querySelector('.undo');
     const prog = progress('jelly'), bank = loadSave('jelly') || { coins: 150 };
@@ -62,6 +64,9 @@ export default {
       view = S.blocks.map(b => ({ r: b.r, c: b.c, path: [], out: 0, pop: 0 }));
       tipEl.textContent = L.tip || '';
       layout(); hud(); needDraw = true;
+      // a quick sparkle over the board as the level opens
+      for (let k = 0; k < 46; k++) fx.push({ x: Math.random() * L.w, y: Math.random() * L.h, vx: (Math.random() - .5) * .8, vy: -.4 - Math.random() * .9, t: -Math.random() * .35, life: .55 + Math.random() * .3,
+        color: Math.random() < .5 ? '#FFFFFF' : '#FFE38A', size: .05 + Math.random() * .08, sq: false, g: 0 });
     }
     function layout() {
       if (!L) return;
@@ -70,6 +75,9 @@ export default {
       cs = Math.max(18, Math.floor(Math.min(W / (L.w + 1.4), H / (L.h + 1.4), 64)));
       const bw = (L.w + 1.4) * cs, bh = (L.h + 1.4) * cs; ox = oy = .7 * cs;
       cv.style.width = bw + 'px'; cv.style.height = bh + 'px'; cv.width = Math.round(bw * dpr); cv.height = Math.round(bh * dpr);
+      fxCv.width = Math.round(wrap.clientWidth * dpr); fxCv.height = Math.round(wrap.clientHeight * dpr);
+      fxCv.style.width = wrap.clientWidth + 'px'; fxCv.style.height = wrap.clientHeight + 'px';
+      requestAnimationFrame(() => { fbx = cv.offsetLeft; fby = cv.offsetTop; }); // after the board has been laid out
     }
 
     // ---------- moves ----------
@@ -88,11 +96,34 @@ export default {
     function checkGate(i) {
       const gt = gateFor(S, i); if (!gt) return;
       const res = passGate(S, i);
-      if (res === 'out') {
-        view[i].exit = gt.side; drag = null; tone(880); buzz(15);
-        burstAt(i, HUE[gt.color]);
-        if (won(S)) setTimeout(win, 500);
+      if (res === 'out') { // gone at once, in a spray of its colour out through the gate (no slide-out)
+        view[i].exit = gt.side; view[i].out = 1; drag = null; tone(880); buzz(15);
+        gateSpray(gt, HUE[gt.color], 44); gateFlash.set(gt, 1);
+        for (const g2 of L.gates) if (g2.ice === S.out) { gateSpray(g2, '#D2F0FF', 30, true); gateSpray(g2, HUE[g2.color], 12); gateFlash.set(g2, 1); click(1600, .06, .1, 'triangle'); }
+        for (const cr of L.crates || []) if (cr.n === S.out) crateBreak(cr);
+        for (const b2 of S.blocks) if (!b2.gone && b2.ice === S.out) burstAt(S.blocks.indexOf(b2), '#D2F0FF');
+        if (won(S)) setTimeout(win, 350);
       } else { view[i].pop = 1; click(1200, .05, .12, 'square'); buzz(10); burstAt(i, HUE[gt.color]); drag = null; }
+    }
+    // particles: squares and sparkles that fly out of a gate, the way it opens
+    const gateFlash = new Map();
+    function gateRect(gt) { // the gate's gap, in board cells: [x, y, w, h] and its outward direction
+      const vert = gt.side === 'up' || gt.side === 'down', [dr, dc] = DIRS[gt.side];
+      const x = vert ? gt.from : gt.side === 'left' ? -.55 : L.w, y = vert ? (gt.side === 'up' ? -.55 : L.h) : gt.from;
+      return { x, y, w: vert ? gt.len : .55, h: vert ? .55 : gt.len, dr, dc };
+    }
+    function gateSpray(gt, color, n, ice) {
+      const q = gateRect(gt);
+      for (let k = 0; k < n; k++) { // a dense burst that pours out of the gap and hangs there for a moment
+        const along = Math.random(), sp = .6 + Math.random() * 2.6, side = (Math.random() - .5) * 2.4;
+        fx.push({ x: q.x + (q.dc ? q.w / 2 : along * q.w), y: q.y + (q.dr ? q.h / 2 : along * q.h),
+          vx: q.dc * sp + (q.dr ? side : side * .5), vy: q.dr * sp + (q.dc ? side : 0) - .8 - Math.random() * 1.2, t: 0, life: .6 + Math.random() * .45,
+          color: Math.random() < .28 ? '#FFFFFF' : color, size: .07 + Math.random() * .12, sq: !ice || Math.random() < .5, g: 1.6 });
+      }
+    }
+    function crateBreak(cr) {
+      for (const [r, c] of cr.cells) for (let k = 0; k < 7; k++) fx.push({ x: c + Math.random(), y: r + Math.random(), vx: (Math.random() - .5) * 7, vy: -2 - Math.random() * 4, t: 0, life: .7, color: Math.random() < .5 ? '#C98A50' : '#8A5A36', size: .1 + Math.random() * .1, sq: true, g: 12 });
+      click(160, .12, .2, 'square'); buzz(25);
     }
     function burstAt(i, color) {
       const b = S.blocks[i], cells = absCells(b), cr = cells.reduce((a, [r]) => a + r, 0) / cells.length, cc = cells.reduce((a, [, c]) => a + c, 0) / cells.length;
@@ -409,15 +440,33 @@ export default {
       for (const i of order) {
         const b = S.blocks[i], v = view[i]; if (b.gone && (!v.exit || v.out >= 1)) continue;
         const sp = sprite(b), x = ox + v.c * cs - sp.pad, y = oy + v.r * cs - sp.pad;
-        const sc = (v.pop ? 1 + Math.sin(v.pop * Math.PI) * .08 : 1) * (drag?.i === i ? 1.05 : 1);
+        const sc = v.pop ? 1 + Math.sin(v.pop * Math.PI) * .08 : 1;
         g.globalAlpha = v.exit ? Math.max(0, 1 - v.out) : 1;
+        if (drag?.i === i) { // the one you're holding: a bright white outline
+          const keep = g; g = main; roundCells(b.cells, -cs * .02, cs * .3, ox + v.c * cs, oy + v.r * cs);
+          g.lineWidth = Math.max(3, cs * .09); g.strokeStyle = '#FFFFFF'; g.shadowColor = 'rgba(255,255,255,.8)'; g.shadowBlur = cs * .25; g.stroke(); g.shadowBlur = 0; g = keep;
+        }
         if (sc === 1) g.drawImage(sp, x, y, sp.w, sp.h);
         else { const cx = x + sp.w / 2, cy = y + sp.h / 2; g.drawImage(sp, cx - sp.w * sc / 2, cy - sp.h * sc / 2, sp.w * sc, sp.h * sc); }
       }
       g.globalAlpha = 1;
       // hammer/rocket targeting hint
       if (armed) { g.strokeStyle = '#FFD25A'; g.lineWidth = 3; g.setLineDash([8, 6]); g.lineDashOffset = -t * 30; g.beginPath(); g.roundRect(ox - 2, oy - 2, L.w * cs + 4, L.h * cs + 4, 8); g.stroke(); g.setLineDash([]); }
-      for (const p of fx) { g.globalAlpha = Math.max(0, 1 - p.t / .7); g.fillStyle = p.color; g.beginPath(); g.arc(ox + p.x * cs, oy + p.y * cs, cs * .09, 0, 7); g.fill(); }
+      fxg.setTransform(1, 0, 0, 1, 0, 0); fxg.clearRect(0, 0, fxCv.width, fxCv.height);
+      fxg.setTransform(dpr, 0, 0, dpr, dpr * (fbx + ox), dpr * (fby + oy)); // board cells -> effects layer
+      for (const p of fx) {
+        if (p.t < 0) continue;
+        const life = p.life || .7, k = p.t / life, sz = cs * (p.size || .09) * (1 - k * .4);
+        fxg.globalAlpha = Math.max(0, 1 - k); fxg.fillStyle = p.color;
+        if (p.sq) { fxg.save(); fxg.translate(p.x * cs, p.y * cs); fxg.rotate(p.t * 8 + p.x); fxg.fillRect(-sz, -sz, sz * 2, sz * 2); fxg.restore(); }
+        else { fxg.beginPath(); fxg.arc(p.x * cs, p.y * cs, sz, 0, 7); fxg.fill(); }
+      }
+      fxg.globalAlpha = 1;
+      // gates light up as a jelly goes through (or as the ice breaks)
+      for (const [gt, f] of gateFlash) {
+        const q = gateRect(gt); g.globalAlpha = f * .85; g.fillStyle = '#FFFFFF';
+        g.beginPath(); g.roundRect(ox + q.x * cs + 2, oy + q.y * cs + 2, q.w * cs - 4, q.h * cs - 4, cs * .14); g.fill();
+      }
       g.globalAlpha = 1;
     }
     function frame(now) {
@@ -436,10 +485,11 @@ export default {
           if (v.exit && !v.path.length) { const [dr, dc] = DIRS[v.exit]; v.out += dt * 4; v.r += dr * dt * 14; v.c += dc * dt * 14; }
           if (v.pop) v.pop = Math.max(0, v.pop - dt * 3);
         });
-        for (const p of fx) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 9 * dt; }
-        fx = fx.filter(p => p.t < .7);
+        for (const p of fx) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += (p.g ?? 9) * dt; p.vx *= 1 - dt * 2.2; p.vy *= 1 - dt * 1.2; }
+        for (const [gt, f] of gateFlash) { const v = f - dt * 3.5; if (v <= 0) gateFlash.delete(gt); else gateFlash.set(gt, v); }
+        fx = fx.filter(p => p.t < (p.life || .7));
         // only paint when something moved or changed: idle frames cost nothing
-        const busy = drag || armed || fx.length || view.some((v, i) => v.path.length || v.pop || (v.exit && v.out < 1) || (!v.exit && (v.r !== S.blocks[i].r || v.c !== S.blocks[i].c)));
+        const busy = drag || armed || fx.length || gateFlash.size || view.some((v, i) => v.path.length || v.pop || (v.exit && v.out < 1) || (!v.exit && (v.r !== S.blocks[i].r || v.c !== S.blocks[i].c)));
         if (busy || needDraw) { draw(t); needDraw = false; }
       }
       raf = requestAnimationFrame(frame);
